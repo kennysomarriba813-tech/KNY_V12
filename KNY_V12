@@ -1,24 +1,12 @@
--- KNY_HUB | Body ESP + Health Bar + Soft Aim Funcional + Ignore Team - BY KENNY
-local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
-
+-- KNY_HUB | ESP + Health Bar + Aimbot + FOV + Prediction Mejorada - BY KENNY
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 local CoreGui = game:GetService("CoreGui")
 
 local player = Players.LocalPlayer
-local Camera = workspace.CurrentCamera
-
 local WHATSAPP_LINK = "https://chat.whatsapp.com/DaBUeai4dgM5cBkOr8Jkha?s=cl&p=a&iam=2"
-
-local presetColors = {
-	["Verde Neón"] = Color3.fromRGB(0, 255, 100),
-	["Rojo"] = Color3.fromRGB(255, 50, 50),
-	["Cian"] = Color3.fromRGB(0, 220, 255),
-	["Amarillo"] = Color3.fromRGB(255, 220, 0),
-	["Morado"] = Color3.fromRGB(175, 75, 255),
-	["Blanco"] = Color3.fromRGB(255, 255, 255),
-}
 
 local state = {
 	-- ESP
@@ -32,17 +20,23 @@ local state = {
 	fillTransparency = 0.5,
 	outlineTransparency = 0,
 
-	-- Soft Aim + FOV
+	-- Aimbot + FOV + Prediction
 	aimEnabled = false,
-	aimAlwaysOn = false,
-	aimShowFOV = true,
-	aimFOV = 140,
-	aimFOVColor = Color3.fromRGB(0, 220, 255),
-	aimStrength = 0.55,
-	aimVisibleOnly = false,
-	aimIgnoreTeam = true,
+	showFOV = true,
+	fovSize = 140,
+	fovColor = Color3.fromRGB(0, 220, 255),
+	fovOffsetX = 0,
+	fovOffsetY = 0,
+	aimStrength = 0.92,
 	aimPart = "Head", -- "Head" | "Torso"
+	ignoreTeam = true,
+	visibleOnly = false,
 	aimKey = Enum.UserInputType.MouseButton2,
+	phoneMode = false,
+
+	predictionEnabled = true,
+	predictionTime = 0.14,
+	predictionStrength = 1.0,
 }
 
 local function copyToClipboard(text)
@@ -54,22 +48,25 @@ local function copyToClipboard(text)
 	return false
 end
 
-local highlightFolder = Instance.new("Folder")
-highlightFolder.Name = "KNY_BodyHighlights"
-pcall(function()
-	highlightFolder.Parent = CoreGui
-end)
-if not highlightFolder.Parent then
-	highlightFolder.Parent = player:WaitForChild("PlayerGui")
+local function getScreenCenter()
+	local cam = workspace.CurrentCamera
+	local vp = (cam and cam.ViewportSize) or Vector2.new(1280, 720)
+	local insetY = 0
+	pcall(function()
+		local tl = GuiService:GetGuiInset()
+		if typeof(tl) == "Vector2" then
+			insetY = tl.Y
+		elseif typeof(tl) == "UDim2" then
+			insetY = tl.Y.Offset
+		end
+	end)
+	local cx = (vp.X * 0.5) + state.fovOffsetX
+	local cy = (vp.Y * 0.5) - (insetY * 0.25) + state.fovOffsetY
+	return Vector2.new(cx, cy)
 end
 
--- [player] = { Highlight = Highlight, BarBack = Square, BarFill = Square }
-local espObjects = {}
-
--- ==================== UTILIDADES ====================
 local function getHumanoid(char)
-	if not char then return nil end
-	return char:FindFirstChildOfClass("Humanoid")
+	return char and char:FindFirstChildOfClass("Humanoid")
 end
 
 local function getRoot(char)
@@ -83,24 +80,29 @@ end
 local function isAlive(char)
 	if not state.ignoreDead then return true end
 	local hum = getHumanoid(char)
-	if not hum then return true end
-	return hum.Health > 0
+	return not hum or hum.Health > 0
 end
 
 local function isSameTeam(plr, enabled)
-	if not enabled then return false end
-	if plr == player then return true end
-
+	if not enabled or plr == player then return false end
 	if player.Team ~= nil and plr.Team ~= nil then
 		return plr.Team == player.Team
 	end
-
 	if player.TeamColor ~= nil and plr.TeamColor ~= nil then
 		return plr.TeamColor == player.TeamColor
 	end
-
 	return false
 end
+
+-- ==================== ESP ====================
+local highlightFolder = Instance.new("Folder")
+highlightFolder.Name = "KNY_BodyHighlights"
+pcall(function() highlightFolder.Parent = CoreGui end)
+if not highlightFolder.Parent then
+	highlightFolder.Parent = player:WaitForChild("PlayerGui")
+end
+
+local espObjects = {}
 
 local function hideHighlight(obj)
 	if not obj or not obj.Highlight then return end
@@ -110,8 +112,8 @@ end
 
 local function hideHealthBar(obj)
 	if not obj then return end
-	if obj.BarBack then obj.BarBack.Visible = false end
-	if obj.BarFill then obj.BarFill.Visible = false end
+	if obj.BarBack then pcall(function() obj.BarBack.Visible = false end) end
+	if obj.BarFill then pcall(function() obj.BarFill.Visible = false end) end
 end
 
 local function hidePlayerESP(obj)
@@ -125,7 +127,6 @@ local function hideAllESP()
 	end
 end
 
--- ==================== CREAR / LIMPIAR ESP ====================
 local function createESPFor(plr)
 	if plr == player or espObjects[plr] then return end
 
@@ -139,19 +140,24 @@ local function createESPFor(plr)
 	hl.Enabled = false
 	hl.Parent = highlightFolder
 
-	local barBack = Drawing.new("Square")
-	barBack.Thickness = 1
-	barBack.Filled = true
-	barBack.Color = Color3.fromRGB(20, 20, 20)
-	barBack.Transparency = 0.85
-	barBack.Visible = false
+	local barBack, barFill = nil, nil
+	pcall(function()
+		if Drawing and type(Drawing.new) == "function" then
+			barBack = Drawing.new("Square")
+			barBack.Thickness = 1
+			barBack.Filled = true
+			barBack.Color = Color3.fromRGB(20, 20, 20)
+			barBack.Transparency = 0.85
+			barBack.Visible = false
 
-	local barFill = Drawing.new("Square")
-	barFill.Thickness = 1
-	barFill.Filled = true
-	barFill.Color = Color3.fromRGB(0, 255, 80)
-	barFill.Transparency = 1
-	barFill.Visible = false
+			barFill = Drawing.new("Square")
+			barFill.Thickness = 1
+			barFill.Filled = true
+			barFill.Color = Color3.fromRGB(0, 255, 80)
+			barFill.Transparency = 1
+			barFill.Visible = false
+		end
+	end)
 
 	espObjects[plr] = {
 		Highlight = hl,
@@ -163,16 +169,9 @@ end
 local function removeESPFor(plr)
 	local obj = espObjects[plr]
 	if not obj then return end
-
-	if obj.Highlight then
-		pcall(function() obj.Highlight:Destroy() end)
-	end
-	if obj.BarBack then
-		pcall(function() obj.BarBack:Remove() end)
-	end
-	if obj.BarFill then
-		pcall(function() obj.BarFill:Remove() end)
-	end
+	if obj.Highlight then pcall(function() obj.Highlight:Destroy() end) end
+	if obj.BarBack then pcall(function() obj.BarBack:Remove() end) end
+	if obj.BarFill then pcall(function() obj.BarFill:Remove() end) end
 	espObjects[plr] = nil
 end
 
@@ -182,8 +181,7 @@ local function destroyAllESP()
 	end
 end
 
--- ==================== MEDIDA PEGADA AL BRAZO ====================
-local function getArmAnchor(char, root)
+local function getArmAnchor(cam, char, root)
 	local armParts = {}
 	for _, name in ipairs({"LeftUpperArm", "LeftLowerArm", "LeftHand", "Left Arm"}) do
 		local p = char:FindFirstChild(name)
@@ -199,17 +197,13 @@ local function getArmAnchor(char, root)
 		local cf = part.CFrame
 		local half = part.Size * 0.5
 		local corners = {
-			cf * Vector3.new(half.X, half.Y, half.Z),
-			cf * Vector3.new(-half.X, half.Y, half.Z),
-			cf * Vector3.new(half.X, -half.Y, half.Z),
-			cf * Vector3.new(-half.X, -half.Y, half.Z),
-			cf * Vector3.new(half.X, half.Y, -half.Z),
-			cf * Vector3.new(-half.X, half.Y, -half.Z),
-			cf * Vector3.new(half.X, -half.Y, -half.Z),
-			cf * Vector3.new(-half.X, -half.Y, -half.Z),
+			cf * Vector3.new(half.X, half.Y, half.Z), cf * Vector3.new(-half.X, half.Y, half.Z),
+			cf * Vector3.new(half.X, -half.Y, half.Z), cf * Vector3.new(-half.X, -half.Y, half.Z),
+			cf * Vector3.new(half.X, half.Y, -half.Z), cf * Vector3.new(-half.X, half.Y, -half.Z),
+			cf * Vector3.new(half.X, -half.Y, -half.Z), cf * Vector3.new(-half.X, -half.Y, -half.Z),
 		}
 		for _, c in ipairs(corners) do
-			local sp, onScreen = Camera:WorldToViewportPoint(c)
+			local sp, onScreen = cam:WorldToViewportPoint(c)
 			if onScreen and sp.Z > 0 then
 				foundArm = true
 				if sp.X < minX then minX = sp.X end
@@ -221,16 +215,14 @@ local function getArmAnchor(char, root)
 		return char:GetBoundingBox()
 	end)
 	if not ok or not cf or not size or size.Magnitude < 0.1 then
-		cf = root.CFrame
-		size = Vector3.new(4, 5.5, 2)
+		cf, size = root.CFrame, Vector3.new(4, 5.5, 2)
 	end
 
 	local halfY = math.max(size.Y * 0.5, 2.2)
-	local topScreen, topOn = Camera:WorldToViewportPoint(cf.Position + Vector3.new(0, halfY, 0))
-	local botScreen, botOn = Camera:WorldToViewportPoint(cf.Position - Vector3.new(0, halfY, 0))
+	local topScreen, topOn = cam:WorldToViewportPoint(cf.Position + Vector3.new(0, halfY, 0))
+	local botScreen, botOn = cam:WorldToViewportPoint(cf.Position - Vector3.new(0, halfY, 0))
 
-	if topScreen.Z <= 0 and botScreen.Z <= 0 then return nil end
-	if not topOn and not botOn then return nil end
+	if (topScreen.Z <= 0 and botScreen.Z <= 0) or (not topOn and not botOn) then return nil end
 
 	local barH = math.abs(botScreen.Y - topScreen.Y)
 	if barH < 6 or barH > 2500 then return nil end
@@ -238,20 +230,15 @@ local function getArmAnchor(char, root)
 	local barY = math.min(topScreen.Y, botScreen.Y)
 	local barW = math.clamp(barH * 0.032, 2.5, 4)
 
-	local edgeX
-	if foundArm and minX < math.huge then
-		edgeX = minX
-	else
-		local centerX = (topScreen.X + botScreen.X) * 0.5
-		local bodyHalfW = math.clamp(barH * 0.31, 4, 600)
-		edgeX = centerX - bodyHalfW
-	end
+	local edgeX = (foundArm and minX < math.huge)
+		and minX
+		or (((topScreen.X + botScreen.X) * 0.5) - math.clamp(barH * 0.31, 4, 600))
 
-	local barX = edgeX - barW - 1
-	return barX, barY, barW, barH
+	return edgeX - barW - 1, barY, barW, barH
 end
 
-local function updateHealthBar(char, root, obj)
+local function updateHealthBar(cam, char, root, obj)
+	if not obj.BarBack or not obj.BarFill then return end
 	if not state.healthBarEnabled then
 		hideHealthBar(obj)
 		return
@@ -263,7 +250,7 @@ local function updateHealthBar(char, root, obj)
 		return
 	end
 
-	local barX, barY, barW, barH = getArmAnchor(char, root)
+	local barX, barY, barW, barH = getArmAnchor(cam, char, root)
 	if not barX then
 		hideHealthBar(obj)
 		return
@@ -273,175 +260,233 @@ local function updateHealthBar(char, root, obj)
 	local fillHeight = math.max(1, barH * hpPct)
 	local fillY = barY + (barH - fillHeight)
 
-	local hpColor
-	if hpPct > 0.5 then
-		hpColor = Color3.fromRGB(255, 220, 0):Lerp(Color3.fromRGB(0, 255, 80), (hpPct - 0.5) * 2)
-	else
-		hpColor = Color3.fromRGB(255, 45, 45):Lerp(Color3.fromRGB(255, 220, 0), hpPct * 2)
-	end
+	local hpColor = hpPct > 0.5
+		and Color3.fromRGB(255, 220, 0):Lerp(Color3.fromRGB(0, 255, 80), (hpPct - 0.5) * 2)
+		or Color3.fromRGB(255, 45, 45):Lerp(Color3.fromRGB(255, 220, 0), hpPct * 2)
 
-	obj.BarBack.Visible = true
-	obj.BarBack.Position = Vector2.new(barX, barY)
-	obj.BarBack.Size = Vector2.new(barW, barH)
+	pcall(function()
+		obj.BarBack.Visible = true
+		obj.BarBack.Position = Vector2.new(barX, barY)
+		obj.BarBack.Size = Vector2.new(barW, barH)
 
-	obj.BarFill.Visible = true
-	obj.BarFill.Position = Vector2.new(barX, fillY)
-	obj.BarFill.Size = Vector2.new(barW, fillHeight)
-	obj.BarFill.Color = hpColor
+		obj.BarFill.Visible = true
+		obj.BarFill.Position = Vector2.new(barX, fillY)
+		obj.BarFill.Size = Vector2.new(barW, fillHeight)
+		obj.BarFill.Color = hpColor
+	end)
 end
 
--- ==================== SOFT AIM + FOV ====================
-local fovCircle = Drawing.new("Circle")
-fovCircle.Thickness = 1.6
-fovCircle.NumSides = 64
-fovCircle.Filled = false
-fovCircle.Color = state.aimFOVColor
-fovCircle.Visible = false
+-- ==================== AIMBOT + FOV + PREDICTION ====================
+local fovCircle = nil
+pcall(function()
+	if Drawing and type(Drawing.new) == "function" then
+		fovCircle = Drawing.new("Circle")
+		fovCircle.Thickness = 1.6
+		fovCircle.NumSides = 64
+		fovCircle.Filled = false
+		fovCircle.Color = state.fovColor
+		fovCircle.Visible = false
+	end
+end)
 
-local function getAimTargetPart(char)
+local lastTargetPos = {}
+local lastTargetTick = {}
+local smoothedVel = {}
+
+local function getPartVelocity(part)
+	if not part then return Vector3.zero end
+	local rawVel = Vector3.zero
+	pcall(function()
+		if typeof(part.AssemblyLinearVelocity) == "Vector3" then
+			rawVel = part.AssemblyLinearVelocity
+		end
+	end)
+
+	local now = os.clock()
+	local prevPos = lastTargetPos[part]
+	local prevTick = lastTargetTick[part]
+	lastTargetPos[part] = part.Position
+	lastTargetTick[part] = now
+
+	if rawVel.Magnitude < 0.5 and prevPos and prevTick then
+		local dt = now - prevTick
+		if dt > 0.002 and dt < 0.25 then
+			local calcVel = (part.Position - prevPos) / dt
+			if calcVel.Magnitude < 180 then
+				rawVel = calcVel
+			end
+		end
+	end
+
+	-- Filtra saltos extremos (teleports o respawn)
+	if rawVel.Magnitude > 180 then
+		rawVel = Vector3.zero
+	end
+
+	local prevSmooth = smoothedVel[part] or Vector3.zero
+	local nextSmooth = prevSmooth:Lerp(rawVel, 0.45)
+	smoothedVel[part] = nextSmooth
+	return nextSmooth
+end
+
+local function getTargetPart(char)
 	if not char then return nil end
 	if state.aimPart == "Torso" then
-		return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or getRoot(char)
+		return char:FindFirstChild("UpperTorso")
+			or char:FindFirstChild("Torso")
+			or char:FindFirstChild("HumanoidRootPart")
 	end
-	return char:FindFirstChild("Head") or getRoot(char)
+	return char:FindFirstChild("Head")
+		or char:FindFirstChild("HumanoidRootPart")
 end
 
-local function isPartVisible(targetPart)
-	if not targetPart then return false end
-	local origin = Camera.CFrame.Position
-	local dir = targetPart.Position - origin
+local function getPredictedPosition(cam, part)
+	if not part then return nil end
+	local pos = part.Position
+	if part.Name == "Head" then
+		pos = pos + Vector3.new(0, 0.08, 0)
+	end
+
+	if state.predictionEnabled and state.predictionTime > 0 and state.predictionStrength > 0 then
+		local vel = getPartVelocity(part)
+		local dist = cam and (pos - cam.CFrame.Position).Magnitude or 0
+		local distScale = math.clamp(dist / 65, 0.5, 2.0)
+		pos = pos + (vel * (state.predictionTime * state.predictionStrength * distScale))
+	end
+
+	return pos
+end
+
+local function isVisible(cam, part, aimPos)
+	if not part or not cam then return false end
+	local origin = cam.CFrame.Position
+	local goal = aimPos or part.Position
+	local dir = goal - origin
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { player.Character, Camera, highlightFolder }
-	local hit = workspace:Raycast(origin, dir, params)
-	if not hit then return true end
-	return hit.Instance:IsDescendantOf(targetPart.Parent)
+	params.FilterDescendantsInstances = { player.Character, cam, highlightFolder }
+	local ok, hit = pcall(function()
+		return workspace:Raycast(origin, dir, params)
+	end)
+	if not ok or not hit then return true end
+	return hit.Instance:IsDescendantOf(part.Parent)
 end
 
-local function getClosestTargetInFOV()
-	local vp = Camera.ViewportSize
-	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-	local bestPart = nil
-	local bestDist = state.aimFOV
+local function getClosestTargetInFOV(cam, center)
+	if not cam then return nil end
+	local bestPos = nil
+	local bestDist = state.fovSize
 
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr == player then continue end
-		if isSameTeam(plr, state.aimIgnoreTeam) then continue end
-
-		local char = plr.Character
-		if not char or not char.Parent or not isAlive(char) then continue end
-
-		local part = getAimTargetPart(char)
-		if not part then continue end
-
-		if state.aimVisibleOnly and not isPartVisible(part) then continue end
-
-		local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
-		if not onScreen or screenPos.Z <= 0 then continue end
-
-		local dist2D = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-		if dist2D <= bestDist then
-			bestDist = dist2D
-			bestPart = part
+		if plr ~= player and not isSameTeam(plr, state.ignoreTeam) then
+			local char = plr.Character
+			if char and char.Parent and isAlive(char) then
+				local part = getTargetPart(char)
+				if part then
+					local predPos = getPredictedPosition(cam, part)
+					if predPos and (not state.visibleOnly or isVisible(cam, part, predPos)) then
+						local sp, onScreen = cam:WorldToViewportPoint(predPos)
+						if onScreen and sp.Z > 0 then
+							local dist2D = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+							if dist2D <= bestDist then
+								bestDist = dist2D
+								bestPos = predPos
+							end
+						end
+					end
+				end
+			end
 		end
 	end
 
-	return bestPart
+	return bestPos
 end
 
-local aimHeld = false
-UserInputService.InputBegan:Connect(function(input, gp)
-	if gp then return end
-	if typeof(state.aimKey) == "EnumItem" then
+local pcAimHeld = false
+pcall(function()
+	UserInputService.InputBegan:Connect(function(input, gp)
+		if gp or state.phoneMode then return end
 		if input.UserInputType == state.aimKey or input.KeyCode == state.aimKey then
-			aimHeld = true
+			pcAimHeld = true
 		end
-	end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == state.aimKey or input.KeyCode == state.aimKey then
+			pcAimHeld = false
+		end
+	end)
 end)
 
-UserInputService.InputEnded:Connect(function(input)
-	if typeof(state.aimKey) == "EnumItem" then
-		if input.UserInputType == state.aimKey or input.KeyCode == state.aimKey then
-			aimHeld = false
-		end
-	end
-end)
-
--- ==================== LOOP PRINCIPAL ====================
 RunService.RenderStepped:Connect(function(dt)
-	Camera = workspace.CurrentCamera
-	if not Camera then return end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
 	dt = math.clamp(dt or (1 / 60), 0.001, 0.1)
 
-	-- 1. ESP (Body + Health Bar)
+	-- 1. ESP
 	if not state.espEnabled or (not state.bodyEnabled and not state.healthBarEnabled) then
 		hideAllESP()
 	else
-		local camPos = Camera.CFrame.Position
-
+		local camPos = cam.CFrame.Position
 		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr == player then continue end
+			if plr ~= player then
+				if not espObjects[plr] then
+					createESPFor(plr)
+				end
+				local obj = espObjects[plr]
+				local char = plr.Character
 
-			if not espObjects[plr] then
-				createESPFor(plr)
+				if not char or not char.Parent or not isAlive(char) or isSameTeam(plr, state.teamCheck) then
+					hidePlayerESP(obj)
+					continue
+				end
+
+				local root = getRoot(char)
+				if not root or (root.Position - camPos).Magnitude > state.maxDistance then
+					hidePlayerESP(obj)
+					continue
+				end
+
+				if state.bodyEnabled then
+					obj.Highlight.Adornee = char
+					obj.Highlight.FillColor = state.bodyColor
+					obj.Highlight.OutlineColor = state.bodyColor
+					obj.Highlight.FillTransparency = state.fillTransparency
+					obj.Highlight.OutlineTransparency = state.outlineTransparency
+					obj.Highlight.Enabled = true
+				else
+					hideHighlight(obj)
+				end
+
+				updateHealthBar(cam, char, root, obj)
 			end
-
-			local obj = espObjects[plr]
-			local char = plr.Character
-
-			if not char or not char.Parent or not isAlive(char) or isSameTeam(plr, state.teamCheck) then
-				hidePlayerESP(obj)
-				continue
-			end
-
-			local root = getRoot(char)
-			if not root then
-				hidePlayerESP(obj)
-				continue
-			end
-
-			local dist = (root.Position - camPos).Magnitude
-			if dist > state.maxDistance then
-				hidePlayerESP(obj)
-				continue
-			end
-
-			if state.bodyEnabled then
-				obj.Highlight.Adornee = char
-				obj.Highlight.FillColor = state.bodyColor
-				obj.Highlight.OutlineColor = state.bodyColor
-				obj.Highlight.FillTransparency = state.fillTransparency
-				obj.Highlight.OutlineTransparency = state.outlineTransparency
-				obj.Highlight.Enabled = true
-			else
-				hideHighlight(obj)
-			end
-
-			updateHealthBar(char, root, obj)
 		end
 	end
 
-	-- 2. Círculo FOV y Soft Aim
-	local vp = Camera.ViewportSize
-	local screenCenter = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	-- 2. FOV + Aimbot con Prediction
+	local center = getScreenCenter()
 
-	if state.aimEnabled and state.aimShowFOV then
-		fovCircle.Visible = true
-		fovCircle.Position = screenCenter
-		fovCircle.Radius = state.aimFOV
-		fovCircle.Color = state.aimFOVColor
-	else
-		fovCircle.Visible = false
+	if fovCircle then
+		pcall(function()
+			if state.aimEnabled and state.showFOV then
+				fovCircle.Visible = true
+				fovCircle.Position = center
+				fovCircle.Radius = state.fovSize
+				fovCircle.Color = state.fovColor
+			else
+				fovCircle.Visible = false
+			end
+		end)
 	end
 
-	local shouldAim = state.aimEnabled and (state.aimAlwaysOn or aimHeld)
+	local shouldAim = state.aimEnabled and (state.phoneMode or pcAimHeld)
 	if shouldAim then
-		local targetPart = getClosestTargetInFOV()
-		if targetPart then
-			local camPos = Camera.CFrame.Position
-			local lookCF = CFrame.lookAt(camPos, targetPart.Position)
-			local lerpAlpha = math.clamp(1 - math.exp(-(state.aimStrength * 18) * dt), 0.02, 0.95)
-			Camera.CFrame = Camera.CFrame:Lerp(lookCF, lerpAlpha)
+		local aimPos = getClosestTargetInFOV(cam, center)
+		if aimPos then
+			local camPos = cam.CFrame.Position
+			local lookCF = CFrame.lookAt(camPos, aimPos)
+			local aggressiveness = 12 + (state.aimStrength * 34)
+			local alpha = math.clamp(1 - math.exp(-aggressiveness * dt), 0.08, 0.99)
+			cam.CFrame = cam.CFrame:Lerp(lookCF, alpha)
 		end
 	end
 end)
@@ -453,56 +498,55 @@ for _, plr in ipairs(Players:GetPlayers()) do
 end
 
 -- ==================== INTERFAZ RAYFIELD ====================
-local Window = Rayfield:CreateWindow({
-	Name = "KNY_HUB | BY KENNY",
-	LoadingTitle = "BY KENNY",
-	LoadingSubtitle = "BY KENNY",
-	ConfigurationSaving = {
-		Enabled = true,
-		FolderName = "KNY_HUB_Config",
-		FileName = "KNY_BodyHealthConfig"
-	},
-	KeySystem = false
-})
+local okRayfield, Rayfield = pcall(function()
+	return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+end)
 
--- PESTAÑA HOME
-local HomeTab = Window:CreateTab("Home", 4483362458)
-HomeTab:CreateSection("PlayerCard")
+if okRayfield and type(Rayfield) == "table" and type(Rayfield.CreateWindow) == "function" then
+	local Window = Rayfield:CreateWindow({
+		Name = "KNY_HUB | BY KENNY",
+		LoadingTitle = "BY KENNY",
+		LoadingSubtitle = "ESP + Aimbot + Prediction • BY KENNY",
+		ConfigurationSaving = {
+			Enabled = false
+		},
+		KeySystem = false
+	})
 
-local teamName = (player.Team and player.Team.Name) or "Sin equipo"
-HomeTab:CreateParagraph({
-	Title = player.DisplayName .. " (@" .. player.Name .. ")",
-	Content = "         User ID: " .. tostring(player.UserId) .. "\n         Equipo: " .. teamName .. "\n         KNY_HUB | BY KENNY"
-})
+	local HomeTab = Window:CreateTab("Home", 4483362458)
+	HomeTab:CreateSection("PlayerCard")
 
--- Inserta la cara del avatar dentro de la tarjeta PlayerCard del menú
-task.spawn(function()
-	local okThumb, content = pcall(function()
-		return Players:GetUserThumbnailAsync(
-			player.UserId,
-			Enum.ThumbnailType.HeadShot,
-			Enum.ThumbnailSize.Size150x150
-		)
-	end)
-	if not okThumb or not content or content == "" then return end
+	local teamName = (player.Team and player.Team.Name) or "Sin equipo"
+	HomeTab:CreateParagraph({
+		Title = player.DisplayName .. " (@" .. player.Name .. ")",
+		Content = "         User ID: " .. tostring(player.UserId) .. "\n         Equipo: " .. teamName .. "\n         BY KENNY"
+	})
 
-	for _ = 1, 20 do
-		local foundContainer
-		for _, gui in ipairs({CoreGui, player:FindFirstChild("PlayerGui")}) do
-			if gui then
-				for _, desc in ipairs(gui:GetDescendants()) do
-					if (desc:IsA("TextLabel") or desc:IsA("Frame")) and tostring(desc.Text or ""):find(player.Name, 1, true) then
-						foundContainer = desc.Parent
-						break
+	task.spawn(function()
+		local okThumb, content = pcall(function()
+			return Players:GetUserThumbnailAsync(
+				player.UserId,
+				Enum.ThumbnailType.HeadShot,
+				Enum.ThumbnailSize.Size150x150
+			)
+		end)
+		if not okThumb or not content or content == "" then return end
+
+		for _ = 1, 20 do
+			local foundContainer
+			for _, gui in ipairs({CoreGui, player:FindFirstChild("PlayerGui")}) do
+				if gui then
+					for _, desc in ipairs(gui:GetDescendants()) do
+						if (desc:IsA("TextLabel") or desc:IsA("Frame")) and tostring(desc.Text or ""):find(player.Name, 1, true) then
+							foundContainer = desc.Parent
+							break
+						end
 					end
 				end
+				if foundContainer then break end
 			end
-			if foundContainer then break end
-		end
 
-		if foundContainer and foundContainer:IsA("GuiObject") then
-			local existing = foundContainer:FindFirstChild("KNY_CardAvatar")
-			if not existing then
+			if foundContainer and foundContainer:IsA("GuiObject") and not foundContainer:FindFirstChild("KNY_CardAvatar") then
 				local avatar = Instance.new("ImageLabel")
 				avatar.Name = "KNY_CardAvatar"
 				avatar.Size = UDim2.fromOffset(44, 44)
@@ -512,351 +556,239 @@ task.spawn(function()
 				avatar.Image = content
 				avatar.ZIndex = (foundContainer.ZIndex or 1) + 3
 				avatar.Parent = foundContainer
-
-				local corner = Instance.new("UICorner")
-				corner.CornerRadius = UDim.new(0, 8)
-				corner.Parent = avatar
-
-				local stroke = Instance.new("UIStroke")
-				stroke.Color = Color3.fromRGB(0, 255, 100)
-				stroke.Thickness = 1.2
-				stroke.Parent = avatar
+				Instance.new("UICorner", avatar).CornerRadius = UDim.new(0, 8)
+				break
 			end
-			break
+			task.wait(0.2)
 		end
-		task.wait(0.2)
-	end
-end)
+	end)
 
-HomeTab:CreateSection("Enlace de la Comunidad")
-HomeTab:CreateParagraph({
-	Title = "Grupo / Link de WhatsApp",
-	Content = WHATSAPP_LINK
-})
+	HomeTab:CreateSection("WhatsApp")
+	HomeTab:CreateParagraph({
+		Title = "Link de WhatsApp",
+		Content = WHATSAPP_LINK
+	})
+	HomeTab:CreateButton({
+		Name = "Copiar Link de WhatsApp",
+		Callback = function()
+			local copied = copyToClipboard(WHATSAPP_LINK)
+			Rayfield:Notify({
+				Title = "BY KENNY",
+				Content = copied and "Link copiado." or "Cópialo desde el recuadro de arriba.",
+				Duration = 3
+			})
+		end,
+	})
+	HomeTab:CreateParagraph({
+		Title = "BY KENNY",
+		Content = "KNY_HUB • BY KENNY"
+	})
 
-HomeTab:CreateButton({
-	Name = "Copiar Link de WhatsApp",
-	Callback = function()
-		local copied = copyToClipboard(WHATSAPP_LINK)
-		Rayfield:Notify({
-			Title = "BY KENNY",
-			Content = copied and "Link copiado al portapapeles." or "No se pudo copiar automático; usa el link mostrado arriba.",
-			Duration = 3
-		})
-	end,
-})
-
-HomeTab:CreateSection("Pie de Página")
-HomeTab:CreateParagraph({
-	Title = "BY KENNY",
-	Content = "Creado por Kenny • KNY_HUB"
-})
-
--- PESTAÑA ESP
-local ESPTab = Window:CreateTab("ESP", 4483362458)
-ESPTab:CreateSection("Funciones ESP")
-
-local MainToggle = ESPTab:CreateToggle({
-	Name = "Activar ESP",
-	CurrentValue = false,
-	Flag = "KNY_ESPEnabled",
-	Callback = function(Value)
-		state.espEnabled = Value
-		if not Value then hideAllESP() end
-	end,
-})
-
-local BodyToggle = ESPTab:CreateToggle({
-	Name = "Iluminar Cuerpo (Body)",
-	CurrentValue = true,
-	Flag = "KNY_BodyEnabled",
-	Callback = function(Value)
-		state.bodyEnabled = Value
-	end,
-})
-
-local HealthBarToggle = ESPTab:CreateToggle({
-	Name = "Barra de Vida (Health Bar)",
-	CurrentValue = true,
-	Flag = "KNY_HealthBarEnabled",
-	Callback = function(Value)
-		state.healthBarEnabled = Value
-	end,
-})
-
-ESPTab:CreateSection("Color Iluminar Cuerpo")
-
-local bodyColorPicker
-bodyColorPicker = ESPTab:CreateColorPicker({
-	Name = "Rueda / Selector de Color",
-	Color = Color3.fromRGB(0, 255, 100),
-	Flag = "KNY_BodyColor",
-	Callback = function(Color)
-		state.bodyColor = Color
-	end,
-})
-
-ESPTab:CreateDropdown({
-	Name = "Colores Rápidos (Respaldo)",
-	Options = {"Verde Neón", "Rojo", "Cian", "Amarillo", "Morado", "Blanco"},
-	CurrentOption = "Verde Neón",
-	Flag = "KNY_BodyColorPreset",
-	Callback = function(Option)
-		local selected = typeof(Option) == "table" and Option[1] or Option
-		local col = presetColors[selected]
-		if col then
+	local ESPTab = Window:CreateTab("ESP", 4483362458)
+	ESPTab:CreateSection("ESP")
+	ESPTab:CreateToggle({
+		Name = "Activar ESP",
+		CurrentValue = false,
+		Callback = function(v)
+			state.espEnabled = v
+			if not v then hideAllESP() end
+		end,
+	})
+	ESPTab:CreateToggle({
+		Name = "Iluminar Cuerpo (Body)",
+		CurrentValue = true,
+		Callback = function(v)
+			state.bodyEnabled = v
+		end,
+	})
+	ESPTab:CreateToggle({
+		Name = "Barra de Vida (Brazo)",
+		CurrentValue = true,
+		Callback = function(v)
+			state.healthBarEnabled = v
+		end,
+	})
+	ESPTab:CreateColorPicker({
+		Name = "Color Body",
+		Color = Color3.fromRGB(0, 255, 100),
+		Callback = function(col)
 			state.bodyColor = col
-			pcall(function()
-				if bodyColorPicker and bodyColorPicker.Set then
-					bodyColorPicker:Set(col)
-				end
-			end)
-		end
-	end,
-})
+		end,
+	})
+	ESPTab:CreateToggle({
+		Name = "Ignorar Compañeros ESP",
+		CurrentValue = false,
+		Callback = function(v)
+			state.teamCheck = v
+		end,
+	})
+	ESPTab:CreateParagraph({
+		Title = "BY KENNY",
+		Content = "KNY_HUB • BY KENNY"
+	})
 
-ESPTab:CreateSlider({
-	Name = "Transparencia Relleno",
-	Range = {0, 100},
-	Increment = 5,
-	Suffix = "%",
-	CurrentValue = 50,
-	Flag = "KNY_BodyFillTrans",
-	Callback = function(Value)
-		state.fillTransparency = Value / 100
-	end,
-})
+	local AimTab = Window:CreateTab("Aimbot", 4483362458)
+	AimTab:CreateSection("Aimbot & FOV")
 
-ESPTab:CreateSection("Detección")
+	AimTab:CreateToggle({
+		Name = "Activar Aimbot",
+		CurrentValue = false,
+		Callback = function(v)
+			state.aimEnabled = v
+			if not v and fovCircle then pcall(function() fovCircle.Visible = false end) end
+		end,
+	})
+	AimTab:CreateToggle({
+		Name = "Mostrar FOV",
+		CurrentValue = true,
+		Callback = function(v)
+			state.showFOV = v
+		end,
+	})
+	AimTab:CreateSlider({
+		Name = "Tamaño del FOV",
+		Range = {30, 500},
+		Increment = 5,
+		Suffix = " px",
+		CurrentValue = 140,
+		Callback = function(v)
+			state.fovSize = v
+		end,
+	})
+	AimTab:CreateColorPicker({
+		Name = "Color del FOV",
+		Color = Color3.fromRGB(0, 220, 255),
+		Callback = function(col)
+			state.fovColor = col
+		end,
+	})
+	AimTab:CreateSlider({
+		Name = "Fuerza del Aimbot",
+		Range = {10, 100},
+		Increment = 2,
+		Suffix = "%",
+		CurrentValue = 92,
+		Callback = function(v)
+			state.aimStrength = v / 100
+		end,
+	})
+	AimTab:CreateDropdown({
+		Name = "Parte Objetivo",
+		Options = {"Head", "Torso"},
+		CurrentOption = "Head",
+		Callback = function(opt)
+			state.aimPart = (type(opt) == "table" and opt[1]) or opt
+		end,
+	})
+	AimTab:CreateToggle({
+		Name = "Ignore Team",
+		CurrentValue = true,
+		Callback = function(v)
+			state.ignoreTeam = v
+		end,
+	})
+	AimTab:CreateToggle({
+		Name = "Solo Visibles",
+		CurrentValue = false,
+		Callback = function(v)
+			state.visibleOnly = v
+		end,
+	})
 
-local TeamToggle = ESPTab:CreateToggle({
-	Name = "Ignorar Compañeros (Off = Todos)",
-	CurrentValue = false,
-	Flag = "KNY_TeamCheck",
-	Callback = function(Value)
-		state.teamCheck = Value
-	end,
-})
+	AimTab:CreateSection("Prediction (Retraso de Bala)")
 
-local DeadToggle = ESPTab:CreateToggle({
-	Name = "Ocultar Eliminados / Sin Vida",
-	CurrentValue = true,
-	Flag = "KNY_IgnoreDead",
-	Callback = function(Value)
-		state.ignoreDead = Value
-	end,
-})
+	AimTab:CreateToggle({
+		Name = "Activar Prediction",
+		CurrentValue = true,
+		Callback = function(v)
+			state.predictionEnabled = v
+		end,
+	})
+	AimTab:CreateSlider({
+		Name = "Tiempo de Adelanto (Bala)",
+		Range = {0, 60},
+		Increment = 1,
+		Suffix = "x0.01s",
+		CurrentValue = 14,
+		Callback = function(v)
+			state.predictionTime = v / 100
+		end,
+	})
+	AimTab:CreateSlider({
+		Name = "Fuerza de Prediction",
+		Range = {0, 200},
+		Increment = 5,
+		Suffix = "%",
+		CurrentValue = 100,
+		Callback = function(v)
+			state.predictionStrength = v / 100
+		end,
+	})
 
-local DistSlider = ESPTab:CreateSlider({
-	Name = "Distancia Máxima",
-	Range = {100, 4000},
-	Increment = 50,
-	Suffix = " studs",
-	CurrentValue = 2500,
-	Flag = "KNY_MaxDist",
-	Callback = function(Value)
-		state.maxDistance = Value
-	end,
-})
+	AimTab:CreateParagraph({
+		Title = "BY KENNY",
+		Content = "KNY_HUB • BY KENNY"
+	})
 
-ESPTab:CreateSection("Control")
-
-ESPTab:CreateButton({
-	Name = "Restablecer Ajustes",
-	Callback = function()
-		local defaultColor = Color3.fromRGB(0, 255, 100)
-		state.espEnabled = false
-		state.bodyEnabled = true
-		state.healthBarEnabled = true
-		state.teamCheck = false
-		state.ignoreDead = true
-		state.maxDistance = 2500
-		state.bodyColor = defaultColor
-		state.fillTransparency = 0.5
-
-		MainToggle:Set(false)
-		BodyToggle:Set(true)
-		HealthBarToggle:Set(true)
-		TeamToggle:Set(false)
-		DeadToggle:Set(true)
-		DistSlider:Set(2500)
-		pcall(function()
-			if bodyColorPicker and bodyColorPicker.Set then
-				bodyColorPicker:Set(defaultColor)
+	local SettingsTab = Window:CreateTab("Ajustes", 4483362458)
+	SettingsTab:CreateSection("Plataforma y Centrado FOV")
+	SettingsTab:CreateToggle({
+		Name = "Modo Teléfono",
+		CurrentValue = false,
+		Callback = function(v)
+			state.phoneMode = v
+		end,
+	})
+	SettingsTab:CreateDropdown({
+		Name = "Tecla / Botón PC",
+		Options = {"MouseButton2 (Click Derecho)", "MouseButton1 (Click Izq)", "E", "Q"},
+		CurrentOption = "MouseButton2 (Click Derecho)",
+		Callback = function(opt)
+			local sel = (type(opt) == "table" and opt[1]) or opt
+			if sel:find("MouseButton2") then
+				state.aimKey = Enum.UserInputType.MouseButton2
+			elseif sel:find("MouseButton1") then
+				state.aimKey = Enum.UserInputType.MouseButton1
+			elseif sel == "E" then
+				state.aimKey = Enum.KeyCode.E
+			elseif sel == "Q" then
+				state.aimKey = Enum.KeyCode.Q
 			end
-		end)
-		hideAllESP()
-
-		Rayfield:Notify({
-			Title = "BY KENNY",
-			Content = "Body y Health Bar restablecidos.",
-			Duration = 2.5
-		})
-	end,
-})
-
-ESPTab:CreateButton({
-	Name = "Destruir ESP y Menú",
-	Callback = function()
-		state.espEnabled = false
-		state.aimEnabled = false
-		fovCircle.Visible = false
-		destroyAllESP()
-		pcall(function() fovCircle:Remove() end)
-		pcall(function() highlightFolder:Destroy() end)
-		Rayfield:Destroy()
-	end,
-})
-
-ESPTab:CreateSection("BY KENNY")
-ESPTab:CreateParagraph({
-	Title = "BY KENNY",
-	Content = "Creado por Kenny • KNY_HUB"
-})
-
--- PESTAÑA SOFT AIM
-local AimTab = Window:CreateTab("Soft Aim", 4483362458)
-AimTab:CreateSection("Soft Aim & FOV")
-
-AimTab:CreateToggle({
-	Name = "Activar Soft Aim",
-	CurrentValue = false,
-	Flag = "KNY_SoftAimEnabled",
-	Callback = function(Value)
-		state.aimEnabled = Value
-		if not Value then
-			fovCircle.Visible = false
-		end
-	end,
-})
-
-AimTab:CreateToggle({
-	Name = "Apuntar Siempre en FOV (Sin Botón)",
-	CurrentValue = false,
-	Flag = "KNY_AimAlwaysOn",
-	Callback = function(Value)
-		state.aimAlwaysOn = Value
-	end,
-})
-
-AimTab:CreateToggle({
-	Name = "Mostrar Círculo FOV",
-	CurrentValue = true,
-	Flag = "KNY_ShowFOV",
-	Callback = function(Value)
-		state.aimShowFOV = Value
-	end,
-})
-
-AimTab:CreateSlider({
-	Name = "Tamaño del FOV",
-	Range = {30, 500},
-	Increment = 5,
-	Suffix = " px",
-	CurrentValue = 140,
-	Flag = "KNY_AimFOV",
-	Callback = function(Value)
-		state.aimFOV = Value
-	end,
-})
-
-AimTab:CreateSection("Color del FOV")
-
-local fovColorPicker
-fovColorPicker = AimTab:CreateColorPicker({
-	Name = "Rueda / Selector Color FOV",
-	Color = Color3.fromRGB(0, 220, 255),
-	Flag = "KNY_FOVColor",
-	Callback = function(Color)
-		state.aimFOVColor = Color
-		fovCircle.Color = Color
-	end,
-})
-
-AimTab:CreateDropdown({
-	Name = "Colores Rápidos FOV (Respaldo)",
-	Options = {"Cian", "Verde Neón", "Rojo", "Amarillo", "Morado", "Blanco"},
-	CurrentOption = "Cian",
-	Flag = "KNY_FOVColorPreset",
-	Callback = function(Option)
-		local selected = typeof(Option) == "table" and Option[1] or Option
-		local col = presetColors[selected]
-		if col then
-			state.aimFOVColor = col
-			fovCircle.Color = col
-			pcall(function()
-				if fovColorPicker and fovColorPicker.Set then
-					fovColorPicker:Set(col)
-				end
-			end)
-		end
-	end,
-})
-
-AimTab:CreateSection("Ajustes de Apuntado")
-
-AimTab:CreateSlider({
-	Name = "Fuerza del Soft Aim",
-	Range = {5, 100},
-	Increment = 5,
-	Suffix = "%",
-	CurrentValue = 55,
-	Flag = "KNY_AimStrength",
-	Callback = function(Value)
-		state.aimStrength = Value / 100
-	end,
-})
-
-AimTab:CreateDropdown({
-	Name = "Parte Objetivo",
-	Options = {"Head", "Torso"},
-	CurrentOption = "Head",
-	Flag = "KNY_AimPart",
-	Callback = function(Option)
-		local selected = typeof(Option) == "table" and Option[1] or Option
-		state.aimPart = selected or "Head"
-	end,
-})
-
-AimTab:CreateToggle({
-	Name = "Ignore Team (Ignorar Tu Equipo)",
-	CurrentValue = true,
-	Flag = "KNY_AimIgnoreTeam",
-	Callback = function(Value)
-		state.aimIgnoreTeam = Value
-	end,
-})
-
-AimTab:CreateToggle({
-	Name = "Solo Objetivos Visibles",
-	CurrentValue = false,
-	Flag = "KNY_AimVisible",
-	Callback = function(Value)
-		state.aimVisibleOnly = Value
-	end,
-})
-
-AimTab:CreateDropdown({
-	Name = "Botón para Apuntar",
-	Options = {"MouseButton2 (Click Derecho)", "MouseButton1 (Click Izq)", "Q", "E"},
-	CurrentOption = "MouseButton2 (Click Derecho)",
-	Flag = "KNY_AimKey",
-	Callback = function(Option)
-		local selected = typeof(Option) == "table" and Option[1] or Option
-		if selected:find("MouseButton2") then
-			state.aimKey = Enum.UserInputType.MouseButton2
-		elseif selected:find("MouseButton1") then
-			state.aimKey = Enum.UserInputType.MouseButton1
-		elseif selected == "Q" then
-			state.aimKey = Enum.KeyCode.Q
-		elseif selected == "E" then
-			state.aimKey = Enum.KeyCode.E
-		end
-	end,
-})
-
-AimTab:CreateSection("BY KENNY")
-AimTab:CreateParagraph({
-	Title = "BY KENNY",
-	Content = "Creado por Kenny • KNY_HUB"
-})
+		end,
+	})
+	SettingsTab:CreateSlider({
+		Name = "Ajuste Horizontal FOV (X)",
+		Range = {-100, 100},
+		Increment = 1,
+		Suffix = " px",
+		CurrentValue = 0,
+		Callback = function(v)
+			state.fovOffsetX = v
+		end,
+	})
+	SettingsTab:CreateSlider({
+		Name = "Ajuste Vertical FOV (Y)",
+		Range = {-100, 100},
+		Increment = 1,
+		Suffix = " px",
+		CurrentValue = 0,
+		Callback = function(v)
+			state.fovOffsetY = v
+		end,
+	})
+	SettingsTab:CreateButton({
+		Name = "Cerrar Menú",
+		Callback = function()
+			state.espEnabled = false
+			state.aimEnabled = false
+			destroyAllESP()
+			if fovCircle then pcall(function() fovCircle.Visible = false; fovCircle:Remove() end) end
+			pcall(function() highlightFolder:Destroy() end)
+			Rayfield:Destroy()
+		end,
+	})
+	SettingsTab:CreateParagraph({
+		Title = "BY KENNY",
+		Content = "KNY_HUB • BY KENNY"
+	})
+end
