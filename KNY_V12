@@ -1,0 +1,862 @@
+-- KNY_HUB | Body ESP + Health Bar + Soft Aim Funcional + Ignore Team - BY KENNY
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+
+local player = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local WHATSAPP_LINK = "https://chat.whatsapp.com/DaBUeai4dgM5cBkOr8Jkha?s=cl&p=a&iam=2"
+
+local presetColors = {
+	["Verde Neón"] = Color3.fromRGB(0, 255, 100),
+	["Rojo"] = Color3.fromRGB(255, 50, 50),
+	["Cian"] = Color3.fromRGB(0, 220, 255),
+	["Amarillo"] = Color3.fromRGB(255, 220, 0),
+	["Morado"] = Color3.fromRGB(175, 75, 255),
+	["Blanco"] = Color3.fromRGB(255, 255, 255),
+}
+
+local state = {
+	-- ESP
+	espEnabled = false,
+	bodyEnabled = true,
+	healthBarEnabled = true,
+	teamCheck = false,
+	ignoreDead = true,
+	maxDistance = 2500,
+	bodyColor = Color3.fromRGB(0, 255, 100),
+	fillTransparency = 0.5,
+	outlineTransparency = 0,
+
+	-- Soft Aim + FOV
+	aimEnabled = false,
+	aimAlwaysOn = false,
+	aimShowFOV = true,
+	aimFOV = 140,
+	aimFOVColor = Color3.fromRGB(0, 220, 255),
+	aimStrength = 0.55,
+	aimVisibleOnly = false,
+	aimIgnoreTeam = true,
+	aimPart = "Head", -- "Head" | "Torso"
+	aimKey = Enum.UserInputType.MouseButton2,
+}
+
+local function copyToClipboard(text)
+	local fn = setclipboard or toclipboard or set_clipboard or (Clipboard and Clipboard.set)
+	if type(fn) == "function" then
+		local ok = pcall(fn, tostring(text))
+		return ok
+	end
+	return false
+end
+
+local highlightFolder = Instance.new("Folder")
+highlightFolder.Name = "KNY_BodyHighlights"
+pcall(function()
+	highlightFolder.Parent = CoreGui
+end)
+if not highlightFolder.Parent then
+	highlightFolder.Parent = player:WaitForChild("PlayerGui")
+end
+
+-- [player] = { Highlight = Highlight, BarBack = Square, BarFill = Square }
+local espObjects = {}
+
+-- ==================== UTILIDADES ====================
+local function getHumanoid(char)
+	if not char then return nil end
+	return char:FindFirstChildOfClass("Humanoid")
+end
+
+local function getRoot(char)
+	if not char then return nil end
+	return char:FindFirstChild("HumanoidRootPart")
+		or char:FindFirstChild("Torso")
+		or char:FindFirstChild("UpperTorso")
+		or char:FindFirstChild("Head")
+end
+
+local function isAlive(char)
+	if not state.ignoreDead then return true end
+	local hum = getHumanoid(char)
+	if not hum then return true end
+	return hum.Health > 0
+end
+
+local function isSameTeam(plr, enabled)
+	if not enabled then return false end
+	if plr == player then return true end
+
+	if player.Team ~= nil and plr.Team ~= nil then
+		return plr.Team == player.Team
+	end
+
+	if player.TeamColor ~= nil and plr.TeamColor ~= nil then
+		return plr.TeamColor == player.TeamColor
+	end
+
+	return false
+end
+
+local function hideHighlight(obj)
+	if not obj or not obj.Highlight then return end
+	obj.Highlight.Enabled = false
+	obj.Highlight.Adornee = nil
+end
+
+local function hideHealthBar(obj)
+	if not obj then return end
+	if obj.BarBack then obj.BarBack.Visible = false end
+	if obj.BarFill then obj.BarFill.Visible = false end
+end
+
+local function hidePlayerESP(obj)
+	hideHighlight(obj)
+	hideHealthBar(obj)
+end
+
+local function hideAllESP()
+	for _, obj in pairs(espObjects) do
+		hidePlayerESP(obj)
+	end
+end
+
+-- ==================== CREAR / LIMPIAR ESP ====================
+local function createESPFor(plr)
+	if plr == player or espObjects[plr] then return end
+
+	local hl = Instance.new("Highlight")
+	hl.Name = "KNY_HL_" .. plr.Name
+	hl.FillColor = state.bodyColor
+	hl.OutlineColor = state.bodyColor
+	hl.FillTransparency = state.fillTransparency
+	hl.OutlineTransparency = state.outlineTransparency
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.Enabled = false
+	hl.Parent = highlightFolder
+
+	local barBack = Drawing.new("Square")
+	barBack.Thickness = 1
+	barBack.Filled = true
+	barBack.Color = Color3.fromRGB(20, 20, 20)
+	barBack.Transparency = 0.85
+	barBack.Visible = false
+
+	local barFill = Drawing.new("Square")
+	barFill.Thickness = 1
+	barFill.Filled = true
+	barFill.Color = Color3.fromRGB(0, 255, 80)
+	barFill.Transparency = 1
+	barFill.Visible = false
+
+	espObjects[plr] = {
+		Highlight = hl,
+		BarBack = barBack,
+		BarFill = barFill,
+	}
+end
+
+local function removeESPFor(plr)
+	local obj = espObjects[plr]
+	if not obj then return end
+
+	if obj.Highlight then
+		pcall(function() obj.Highlight:Destroy() end)
+	end
+	if obj.BarBack then
+		pcall(function() obj.BarBack:Remove() end)
+	end
+	if obj.BarFill then
+		pcall(function() obj.BarFill:Remove() end)
+	end
+	espObjects[plr] = nil
+end
+
+local function destroyAllESP()
+	for plr in pairs(espObjects) do
+		removeESPFor(plr)
+	end
+end
+
+-- ==================== MEDIDA PEGADA AL BRAZO ====================
+local function getArmAnchor(char, root)
+	local armParts = {}
+	for _, name in ipairs({"LeftUpperArm", "LeftLowerArm", "LeftHand", "Left Arm"}) do
+		local p = char:FindFirstChild(name)
+		if p and p:IsA("BasePart") then
+			table.insert(armParts, p)
+		end
+	end
+
+	local minX = math.huge
+	local foundArm = false
+
+	for _, part in ipairs(armParts) do
+		local cf = part.CFrame
+		local half = part.Size * 0.5
+		local corners = {
+			cf * Vector3.new(half.X, half.Y, half.Z),
+			cf * Vector3.new(-half.X, half.Y, half.Z),
+			cf * Vector3.new(half.X, -half.Y, half.Z),
+			cf * Vector3.new(-half.X, -half.Y, half.Z),
+			cf * Vector3.new(half.X, half.Y, -half.Z),
+			cf * Vector3.new(-half.X, half.Y, -half.Z),
+			cf * Vector3.new(half.X, -half.Y, -half.Z),
+			cf * Vector3.new(-half.X, -half.Y, -half.Z),
+		}
+		for _, c in ipairs(corners) do
+			local sp, onScreen = Camera:WorldToViewportPoint(c)
+			if onScreen and sp.Z > 0 then
+				foundArm = true
+				if sp.X < minX then minX = sp.X end
+			end
+		end
+	end
+
+	local ok, cf, size = pcall(function()
+		return char:GetBoundingBox()
+	end)
+	if not ok or not cf or not size or size.Magnitude < 0.1 then
+		cf = root.CFrame
+		size = Vector3.new(4, 5.5, 2)
+	end
+
+	local halfY = math.max(size.Y * 0.5, 2.2)
+	local topScreen, topOn = Camera:WorldToViewportPoint(cf.Position + Vector3.new(0, halfY, 0))
+	local botScreen, botOn = Camera:WorldToViewportPoint(cf.Position - Vector3.new(0, halfY, 0))
+
+	if topScreen.Z <= 0 and botScreen.Z <= 0 then return nil end
+	if not topOn and not botOn then return nil end
+
+	local barH = math.abs(botScreen.Y - topScreen.Y)
+	if barH < 6 or barH > 2500 then return nil end
+
+	local barY = math.min(topScreen.Y, botScreen.Y)
+	local barW = math.clamp(barH * 0.032, 2.5, 4)
+
+	local edgeX
+	if foundArm and minX < math.huge then
+		edgeX = minX
+	else
+		local centerX = (topScreen.X + botScreen.X) * 0.5
+		local bodyHalfW = math.clamp(barH * 0.31, 4, 600)
+		edgeX = centerX - bodyHalfW
+	end
+
+	local barX = edgeX - barW - 1
+	return barX, barY, barW, barH
+end
+
+local function updateHealthBar(char, root, obj)
+	if not state.healthBarEnabled then
+		hideHealthBar(obj)
+		return
+	end
+
+	local hum = getHumanoid(char)
+	if not hum or hum.MaxHealth <= 0 then
+		hideHealthBar(obj)
+		return
+	end
+
+	local barX, barY, barW, barH = getArmAnchor(char, root)
+	if not barX then
+		hideHealthBar(obj)
+		return
+	end
+
+	local hpPct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+	local fillHeight = math.max(1, barH * hpPct)
+	local fillY = barY + (barH - fillHeight)
+
+	local hpColor
+	if hpPct > 0.5 then
+		hpColor = Color3.fromRGB(255, 220, 0):Lerp(Color3.fromRGB(0, 255, 80), (hpPct - 0.5) * 2)
+	else
+		hpColor = Color3.fromRGB(255, 45, 45):Lerp(Color3.fromRGB(255, 220, 0), hpPct * 2)
+	end
+
+	obj.BarBack.Visible = true
+	obj.BarBack.Position = Vector2.new(barX, barY)
+	obj.BarBack.Size = Vector2.new(barW, barH)
+
+	obj.BarFill.Visible = true
+	obj.BarFill.Position = Vector2.new(barX, fillY)
+	obj.BarFill.Size = Vector2.new(barW, fillHeight)
+	obj.BarFill.Color = hpColor
+end
+
+-- ==================== SOFT AIM + FOV ====================
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness = 1.6
+fovCircle.NumSides = 64
+fovCircle.Filled = false
+fovCircle.Color = state.aimFOVColor
+fovCircle.Visible = false
+
+local function getAimTargetPart(char)
+	if not char then return nil end
+	if state.aimPart == "Torso" then
+		return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or getRoot(char)
+	end
+	return char:FindFirstChild("Head") or getRoot(char)
+end
+
+local function isPartVisible(targetPart)
+	if not targetPart then return false end
+	local origin = Camera.CFrame.Position
+	local dir = targetPart.Position - origin
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { player.Character, Camera, highlightFolder }
+	local hit = workspace:Raycast(origin, dir, params)
+	if not hit then return true end
+	return hit.Instance:IsDescendantOf(targetPart.Parent)
+end
+
+local function getClosestTargetInFOV()
+	local vp = Camera.ViewportSize
+	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	local bestPart = nil
+	local bestDist = state.aimFOV
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr == player then continue end
+		if isSameTeam(plr, state.aimIgnoreTeam) then continue end
+
+		local char = plr.Character
+		if not char or not char.Parent or not isAlive(char) then continue end
+
+		local part = getAimTargetPart(char)
+		if not part then continue end
+
+		if state.aimVisibleOnly and not isPartVisible(part) then continue end
+
+		local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+		if not onScreen or screenPos.Z <= 0 then continue end
+
+		local dist2D = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+		if dist2D <= bestDist then
+			bestDist = dist2D
+			bestPart = part
+		end
+	end
+
+	return bestPart
+end
+
+local aimHeld = false
+UserInputService.InputBegan:Connect(function(input, gp)
+	if gp then return end
+	if typeof(state.aimKey) == "EnumItem" then
+		if input.UserInputType == state.aimKey or input.KeyCode == state.aimKey then
+			aimHeld = true
+		end
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if typeof(state.aimKey) == "EnumItem" then
+		if input.UserInputType == state.aimKey or input.KeyCode == state.aimKey then
+			aimHeld = false
+		end
+	end
+end)
+
+-- ==================== LOOP PRINCIPAL ====================
+RunService.RenderStepped:Connect(function(dt)
+	Camera = workspace.CurrentCamera
+	if not Camera then return end
+	dt = math.clamp(dt or (1 / 60), 0.001, 0.1)
+
+	-- 1. ESP (Body + Health Bar)
+	if not state.espEnabled or (not state.bodyEnabled and not state.healthBarEnabled) then
+		hideAllESP()
+	else
+		local camPos = Camera.CFrame.Position
+
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr == player then continue end
+
+			if not espObjects[plr] then
+				createESPFor(plr)
+			end
+
+			local obj = espObjects[plr]
+			local char = plr.Character
+
+			if not char or not char.Parent or not isAlive(char) or isSameTeam(plr, state.teamCheck) then
+				hidePlayerESP(obj)
+				continue
+			end
+
+			local root = getRoot(char)
+			if not root then
+				hidePlayerESP(obj)
+				continue
+			end
+
+			local dist = (root.Position - camPos).Magnitude
+			if dist > state.maxDistance then
+				hidePlayerESP(obj)
+				continue
+			end
+
+			if state.bodyEnabled then
+				obj.Highlight.Adornee = char
+				obj.Highlight.FillColor = state.bodyColor
+				obj.Highlight.OutlineColor = state.bodyColor
+				obj.Highlight.FillTransparency = state.fillTransparency
+				obj.Highlight.OutlineTransparency = state.outlineTransparency
+				obj.Highlight.Enabled = true
+			else
+				hideHighlight(obj)
+			end
+
+			updateHealthBar(char, root, obj)
+		end
+	end
+
+	-- 2. Círculo FOV y Soft Aim
+	local vp = Camera.ViewportSize
+	local screenCenter = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+
+	if state.aimEnabled and state.aimShowFOV then
+		fovCircle.Visible = true
+		fovCircle.Position = screenCenter
+		fovCircle.Radius = state.aimFOV
+		fovCircle.Color = state.aimFOVColor
+	else
+		fovCircle.Visible = false
+	end
+
+	local shouldAim = state.aimEnabled and (state.aimAlwaysOn or aimHeld)
+	if shouldAim then
+		local targetPart = getClosestTargetInFOV()
+		if targetPart then
+			local camPos = Camera.CFrame.Position
+			local lookCF = CFrame.lookAt(camPos, targetPart.Position)
+			local lerpAlpha = math.clamp(1 - math.exp(-(state.aimStrength * 18) * dt), 0.02, 0.95)
+			Camera.CFrame = Camera.CFrame:Lerp(lookCF, lerpAlpha)
+		end
+	end
+end)
+
+Players.PlayerAdded:Connect(createESPFor)
+Players.PlayerRemoving:Connect(removeESPFor)
+for _, plr in ipairs(Players:GetPlayers()) do
+	createESPFor(plr)
+end
+
+-- ==================== INTERFAZ RAYFIELD ====================
+local Window = Rayfield:CreateWindow({
+	Name = "KNY_HUB | BY KENNY",
+	LoadingTitle = "BY KENNY",
+	LoadingSubtitle = "BY KENNY",
+	ConfigurationSaving = {
+		Enabled = true,
+		FolderName = "KNY_HUB_Config",
+		FileName = "KNY_BodyHealthConfig"
+	},
+	KeySystem = false
+})
+
+-- PESTAÑA HOME
+local HomeTab = Window:CreateTab("Home", 4483362458)
+HomeTab:CreateSection("PlayerCard")
+
+local teamName = (player.Team and player.Team.Name) or "Sin equipo"
+HomeTab:CreateParagraph({
+	Title = player.DisplayName .. " (@" .. player.Name .. ")",
+	Content = "         User ID: " .. tostring(player.UserId) .. "\n         Equipo: " .. teamName .. "\n         KNY_HUB | BY KENNY"
+})
+
+-- Inserta la cara del avatar dentro de la tarjeta PlayerCard del menú
+task.spawn(function()
+	local okThumb, content = pcall(function()
+		return Players:GetUserThumbnailAsync(
+			player.UserId,
+			Enum.ThumbnailType.HeadShot,
+			Enum.ThumbnailSize.Size150x150
+		)
+	end)
+	if not okThumb or not content or content == "" then return end
+
+	for _ = 1, 20 do
+		local foundContainer
+		for _, gui in ipairs({CoreGui, player:FindFirstChild("PlayerGui")}) do
+			if gui then
+				for _, desc in ipairs(gui:GetDescendants()) do
+					if (desc:IsA("TextLabel") or desc:IsA("Frame")) and tostring(desc.Text or ""):find(player.Name, 1, true) then
+						foundContainer = desc.Parent
+						break
+					end
+				end
+			end
+			if foundContainer then break end
+		end
+
+		if foundContainer and foundContainer:IsA("GuiObject") then
+			local existing = foundContainer:FindFirstChild("KNY_CardAvatar")
+			if not existing then
+				local avatar = Instance.new("ImageLabel")
+				avatar.Name = "KNY_CardAvatar"
+				avatar.Size = UDim2.fromOffset(44, 44)
+				avatar.Position = UDim2.new(0, 10, 0.5, -22)
+				avatar.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+				avatar.BorderSizePixel = 0
+				avatar.Image = content
+				avatar.ZIndex = (foundContainer.ZIndex or 1) + 3
+				avatar.Parent = foundContainer
+
+				local corner = Instance.new("UICorner")
+				corner.CornerRadius = UDim.new(0, 8)
+				corner.Parent = avatar
+
+				local stroke = Instance.new("UIStroke")
+				stroke.Color = Color3.fromRGB(0, 255, 100)
+				stroke.Thickness = 1.2
+				stroke.Parent = avatar
+			end
+			break
+		end
+		task.wait(0.2)
+	end
+end)
+
+HomeTab:CreateSection("Enlace de la Comunidad")
+HomeTab:CreateParagraph({
+	Title = "Grupo / Link de WhatsApp",
+	Content = WHATSAPP_LINK
+})
+
+HomeTab:CreateButton({
+	Name = "Copiar Link de WhatsApp",
+	Callback = function()
+		local copied = copyToClipboard(WHATSAPP_LINK)
+		Rayfield:Notify({
+			Title = "BY KENNY",
+			Content = copied and "Link copiado al portapapeles." or "No se pudo copiar automático; usa el link mostrado arriba.",
+			Duration = 3
+		})
+	end,
+})
+
+HomeTab:CreateSection("Pie de Página")
+HomeTab:CreateParagraph({
+	Title = "BY KENNY",
+	Content = "Creado por Kenny • KNY_HUB"
+})
+
+-- PESTAÑA ESP
+local ESPTab = Window:CreateTab("ESP", 4483362458)
+ESPTab:CreateSection("Funciones ESP")
+
+local MainToggle = ESPTab:CreateToggle({
+	Name = "Activar ESP",
+	CurrentValue = false,
+	Flag = "KNY_ESPEnabled",
+	Callback = function(Value)
+		state.espEnabled = Value
+		if not Value then hideAllESP() end
+	end,
+})
+
+local BodyToggle = ESPTab:CreateToggle({
+	Name = "Iluminar Cuerpo (Body)",
+	CurrentValue = true,
+	Flag = "KNY_BodyEnabled",
+	Callback = function(Value)
+		state.bodyEnabled = Value
+	end,
+})
+
+local HealthBarToggle = ESPTab:CreateToggle({
+	Name = "Barra de Vida (Health Bar)",
+	CurrentValue = true,
+	Flag = "KNY_HealthBarEnabled",
+	Callback = function(Value)
+		state.healthBarEnabled = Value
+	end,
+})
+
+ESPTab:CreateSection("Color Iluminar Cuerpo")
+
+local bodyColorPicker
+bodyColorPicker = ESPTab:CreateColorPicker({
+	Name = "Rueda / Selector de Color",
+	Color = Color3.fromRGB(0, 255, 100),
+	Flag = "KNY_BodyColor",
+	Callback = function(Color)
+		state.bodyColor = Color
+	end,
+})
+
+ESPTab:CreateDropdown({
+	Name = "Colores Rápidos (Respaldo)",
+	Options = {"Verde Neón", "Rojo", "Cian", "Amarillo", "Morado", "Blanco"},
+	CurrentOption = "Verde Neón",
+	Flag = "KNY_BodyColorPreset",
+	Callback = function(Option)
+		local selected = typeof(Option) == "table" and Option[1] or Option
+		local col = presetColors[selected]
+		if col then
+			state.bodyColor = col
+			pcall(function()
+				if bodyColorPicker and bodyColorPicker.Set then
+					bodyColorPicker:Set(col)
+				end
+			end)
+		end
+	end,
+})
+
+ESPTab:CreateSlider({
+	Name = "Transparencia Relleno",
+	Range = {0, 100},
+	Increment = 5,
+	Suffix = "%",
+	CurrentValue = 50,
+	Flag = "KNY_BodyFillTrans",
+	Callback = function(Value)
+		state.fillTransparency = Value / 100
+	end,
+})
+
+ESPTab:CreateSection("Detección")
+
+local TeamToggle = ESPTab:CreateToggle({
+	Name = "Ignorar Compañeros (Off = Todos)",
+	CurrentValue = false,
+	Flag = "KNY_TeamCheck",
+	Callback = function(Value)
+		state.teamCheck = Value
+	end,
+})
+
+local DeadToggle = ESPTab:CreateToggle({
+	Name = "Ocultar Eliminados / Sin Vida",
+	CurrentValue = true,
+	Flag = "KNY_IgnoreDead",
+	Callback = function(Value)
+		state.ignoreDead = Value
+	end,
+})
+
+local DistSlider = ESPTab:CreateSlider({
+	Name = "Distancia Máxima",
+	Range = {100, 4000},
+	Increment = 50,
+	Suffix = " studs",
+	CurrentValue = 2500,
+	Flag = "KNY_MaxDist",
+	Callback = function(Value)
+		state.maxDistance = Value
+	end,
+})
+
+ESPTab:CreateSection("Control")
+
+ESPTab:CreateButton({
+	Name = "Restablecer Ajustes",
+	Callback = function()
+		local defaultColor = Color3.fromRGB(0, 255, 100)
+		state.espEnabled = false
+		state.bodyEnabled = true
+		state.healthBarEnabled = true
+		state.teamCheck = false
+		state.ignoreDead = true
+		state.maxDistance = 2500
+		state.bodyColor = defaultColor
+		state.fillTransparency = 0.5
+
+		MainToggle:Set(false)
+		BodyToggle:Set(true)
+		HealthBarToggle:Set(true)
+		TeamToggle:Set(false)
+		DeadToggle:Set(true)
+		DistSlider:Set(2500)
+		pcall(function()
+			if bodyColorPicker and bodyColorPicker.Set then
+				bodyColorPicker:Set(defaultColor)
+			end
+		end)
+		hideAllESP()
+
+		Rayfield:Notify({
+			Title = "BY KENNY",
+			Content = "Body y Health Bar restablecidos.",
+			Duration = 2.5
+		})
+	end,
+})
+
+ESPTab:CreateButton({
+	Name = "Destruir ESP y Menú",
+	Callback = function()
+		state.espEnabled = false
+		state.aimEnabled = false
+		fovCircle.Visible = false
+		destroyAllESP()
+		pcall(function() fovCircle:Remove() end)
+		pcall(function() highlightFolder:Destroy() end)
+		Rayfield:Destroy()
+	end,
+})
+
+ESPTab:CreateSection("BY KENNY")
+ESPTab:CreateParagraph({
+	Title = "BY KENNY",
+	Content = "Creado por Kenny • KNY_HUB"
+})
+
+-- PESTAÑA SOFT AIM
+local AimTab = Window:CreateTab("Soft Aim", 4483362458)
+AimTab:CreateSection("Soft Aim & FOV")
+
+AimTab:CreateToggle({
+	Name = "Activar Soft Aim",
+	CurrentValue = false,
+	Flag = "KNY_SoftAimEnabled",
+	Callback = function(Value)
+		state.aimEnabled = Value
+		if not Value then
+			fovCircle.Visible = false
+		end
+	end,
+})
+
+AimTab:CreateToggle({
+	Name = "Apuntar Siempre en FOV (Sin Botón)",
+	CurrentValue = false,
+	Flag = "KNY_AimAlwaysOn",
+	Callback = function(Value)
+		state.aimAlwaysOn = Value
+	end,
+})
+
+AimTab:CreateToggle({
+	Name = "Mostrar Círculo FOV",
+	CurrentValue = true,
+	Flag = "KNY_ShowFOV",
+	Callback = function(Value)
+		state.aimShowFOV = Value
+	end,
+})
+
+AimTab:CreateSlider({
+	Name = "Tamaño del FOV",
+	Range = {30, 500},
+	Increment = 5,
+	Suffix = " px",
+	CurrentValue = 140,
+	Flag = "KNY_AimFOV",
+	Callback = function(Value)
+		state.aimFOV = Value
+	end,
+})
+
+AimTab:CreateSection("Color del FOV")
+
+local fovColorPicker
+fovColorPicker = AimTab:CreateColorPicker({
+	Name = "Rueda / Selector Color FOV",
+	Color = Color3.fromRGB(0, 220, 255),
+	Flag = "KNY_FOVColor",
+	Callback = function(Color)
+		state.aimFOVColor = Color
+		fovCircle.Color = Color
+	end,
+})
+
+AimTab:CreateDropdown({
+	Name = "Colores Rápidos FOV (Respaldo)",
+	Options = {"Cian", "Verde Neón", "Rojo", "Amarillo", "Morado", "Blanco"},
+	CurrentOption = "Cian",
+	Flag = "KNY_FOVColorPreset",
+	Callback = function(Option)
+		local selected = typeof(Option) == "table" and Option[1] or Option
+		local col = presetColors[selected]
+		if col then
+			state.aimFOVColor = col
+			fovCircle.Color = col
+			pcall(function()
+				if fovColorPicker and fovColorPicker.Set then
+					fovColorPicker:Set(col)
+				end
+			end)
+		end
+	end,
+})
+
+AimTab:CreateSection("Ajustes de Apuntado")
+
+AimTab:CreateSlider({
+	Name = "Fuerza del Soft Aim",
+	Range = {5, 100},
+	Increment = 5,
+	Suffix = "%",
+	CurrentValue = 55,
+	Flag = "KNY_AimStrength",
+	Callback = function(Value)
+		state.aimStrength = Value / 100
+	end,
+})
+
+AimTab:CreateDropdown({
+	Name = "Parte Objetivo",
+	Options = {"Head", "Torso"},
+	CurrentOption = "Head",
+	Flag = "KNY_AimPart",
+	Callback = function(Option)
+		local selected = typeof(Option) == "table" and Option[1] or Option
+		state.aimPart = selected or "Head"
+	end,
+})
+
+AimTab:CreateToggle({
+	Name = "Ignore Team (Ignorar Tu Equipo)",
+	CurrentValue = true,
+	Flag = "KNY_AimIgnoreTeam",
+	Callback = function(Value)
+		state.aimIgnoreTeam = Value
+	end,
+})
+
+AimTab:CreateToggle({
+	Name = "Solo Objetivos Visibles",
+	CurrentValue = false,
+	Flag = "KNY_AimVisible",
+	Callback = function(Value)
+		state.aimVisibleOnly = Value
+	end,
+})
+
+AimTab:CreateDropdown({
+	Name = "Botón para Apuntar",
+	Options = {"MouseButton2 (Click Derecho)", "MouseButton1 (Click Izq)", "Q", "E"},
+	CurrentOption = "MouseButton2 (Click Derecho)",
+	Flag = "KNY_AimKey",
+	Callback = function(Option)
+		local selected = typeof(Option) == "table" and Option[1] or Option
+		if selected:find("MouseButton2") then
+			state.aimKey = Enum.UserInputType.MouseButton2
+		elseif selected:find("MouseButton1") then
+			state.aimKey = Enum.UserInputType.MouseButton1
+		elseif selected == "Q" then
+			state.aimKey = Enum.KeyCode.Q
+		elseif selected == "E" then
+			state.aimKey = Enum.KeyCode.E
+		end
+	end,
+})
+
+AimTab:CreateSection("BY KENNY")
+AimTab:CreateParagraph({
+	Title = "BY KENNY",
+	Content = "Creado por Kenny • KNY_HUB"
+})
